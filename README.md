@@ -177,6 +177,7 @@ Each tab shows:
 - A **cumulative line chart** of AI credits consumed over time. The Y axis scales automatically as usage grows.
 - A **per-model breakdown table** with requests, token counts (input, output, cache read/write), estimated credits, percentage of credits used, and percentage of monthly budget consumed.
 - A **Projects** breakdown (`o`) listing each project's first and last message times, requests, and estimated credits for the selected time range.
+- The Sessions and Prompts views allocate more vertical space to their listings.
 - Where a project has no name, its listings show the final two components of its worktree path.
 - A **status bar** showing last-updated time, refresh interval, and quit hint.
 

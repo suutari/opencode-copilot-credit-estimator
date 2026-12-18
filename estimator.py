@@ -1116,6 +1116,7 @@ class CreditEstimatorApp(App):
     #main { height: 1fr; }
     CreditChart { height: 65%; border: round $primary; }
     ModelTable { height: 1fr; border: round $surface-lighten-2; overflow-x: hidden; }
+    #main.expanded-list CreditChart { height: 35%; }
     StatusBar { dock: bottom; height: 1; color: $text-muted; padding: 0 1; }
     #main.compact CreditChart { display: none; }
     #main.compact ModelTable { height: 1fr; }
@@ -1270,17 +1271,26 @@ class CreditEstimatorApp(App):
 
     def action_show_sessions(self) -> None:
         self._show_session_table()
+        self._update_listing_layout()
 
     def action_show_models(self) -> None:
         table = self.query_one("#table", ModelTable)
         table.show_models()
+        self._update_listing_layout()
 
     def action_show_prompts(self) -> None:
         self._show_prompt_table()
+        self._update_listing_layout()
 
     def action_show_projects(self) -> None:
         table = self.query_one("#table", ModelTable)
         table.show_projects(self._project_rows)
+        self._update_listing_layout()
+
+    def _update_listing_layout(self) -> None:
+        table = self.query_one("#table", ModelTable)
+        main = self.query_one("#main", Vertical)
+        main.set_class(table._view in ("sessions", "prompts"), "expanded-list")
 
     def action_toggle_sort(self) -> None:
         self.query_one("#table", ModelTable).toggle_usage_sort()

@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Added the `T` TUI binding to cycle Sessions and Projects through credit-descending, end-time-descending, and start-time-ascending sorting.
 - Packaged the CLI modules and bundled pricing snapshot under `occe`, avoiding generic top-level imports while preserving offline fallback pricing.
 
+### Changed
+
+- Sessions and Prompts views now allocate more vertical space to their listings.
+
 ### Fixed
 
 - Fixed the Today chart timeline to start at local midnight and use local-time labels.

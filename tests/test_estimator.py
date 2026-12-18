@@ -43,6 +43,26 @@ async def test_normal_size_shows_summary_chart_and_full_table():
 
 
 @pytest.mark.asyncio
+async def test_sessions_and_prompts_expand_listing_panel():
+    app = make_app()
+    async with app.run_test(size=(160, 50)) as pilot:
+        main = app.query_one("#main")
+        assert not main.has_class("expanded-list")
+
+        await pilot.press("s")
+        assert main.has_class("expanded-list")
+
+        await pilot.press("p")
+        assert main.has_class("expanded-list")
+
+        await pilot.press("o")
+        assert not main.has_class("expanded-list")
+
+        await pilot.press("m")
+        assert not main.has_class("expanded-list")
+
+
+@pytest.mark.asyncio
 async def test_compact_size_hides_chart_and_narrows_table(monkeypatch):
     monkeypatch.setattr(estimator, "fetch_rows", lambda *_: populated_rows(1_064))
     app = make_app()
@@ -631,7 +651,8 @@ async def test_model_table_switches_between_model_and_session_views():
 @pytest.mark.asyncio
 async def test_compact_session_table_shows_start_and_end_dates():
     app = make_app()
-    async with app.run_test(size=(40, 45)):
+    async with app.run_test(size=(40, 45)) as pilot:
+        await pilot.pause()
         table = app.query_one("#table", ModelTable)
         table.show_sessions([("session-a", {
             "project": "Project A",
