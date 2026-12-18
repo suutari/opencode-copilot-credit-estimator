@@ -748,10 +748,10 @@ class ModelTable(DataTable):
     )
     COMPACT_COLUMNS = ("Model", "Reqs", "% budget")
     SESSION_COLUMNS = (
-        "Project", "Session", "Reqs", "Input tok", "Output tok", "Cache R", "Cache W",
+        "Project", "Session", "Start", "End", "Reqs", "Input tok", "Output tok", "Cache R", "Cache W",
         "Credits", "% of used credits", "% of budget",
     )
-    SESSION_COMPACT_COLUMNS = ("Session", "Reqs", "% budget")
+    SESSION_COMPACT_COLUMNS = ("Session", "Start", "End", "Reqs", "% budget")
     PROJECT_COLUMNS = (
         "Project", "Start", "End", "Reqs", "Credits",
         "% of used credits", "% of budget",
@@ -763,7 +763,7 @@ class ModelTable(DataTable):
     )
     PROMPT_COMPACT_COLUMNS = ("Timestamp", "Project", "Prompt", "Reqs", "Credits")
     PROMPT_PROJECT_WIDTH = 18
-    SESSION_PROJECT_WIDTH = 18
+    SESSION_PROJECT_WIDTH = 36
     PROJECT_NAME_WIDTH = 36
     PROJECT_COMPACT_NAME_WIDTH = 22
     COMPACT_COLUMN_WIDTHS = (15, 7, 8)
@@ -830,7 +830,13 @@ class ModelTable(DataTable):
         self.clear(columns=True)
         if self._view == "sessions":
             columns = self.SESSION_COMPACT_COLUMNS if self._compact else self.SESSION_COLUMNS
-            widths = self.COMPACT_COLUMN_WIDTHS if self._compact else (None,) * len(columns)
+            widths = (
+                (15, 11, 11, 7, 8)
+                if self._compact
+                else (
+                    self.SESSION_PROJECT_WIDTH, 1, 11, 11, 5, 8, 8, 7, 7, 8, 8, 8
+                )
+            )
         elif self._view == "projects":
             columns = self.PROJECT_COMPACT_COLUMNS if self._compact else self.PROJECT_COLUMNS
             widths = (
@@ -980,13 +986,17 @@ class ModelTable(DataTable):
             )
             project = self._truncate(display_project_name(
                 session.get("project"), session.get("project_is_path", False)
-            ))
+            ), self.SESSION_PROJECT_WIDTH)
             title = session.get("title") or session_id
+            first = project_timestamp(session["first_ts_ms"], compact=True)
+            last = project_timestamp(session["last_ts_ms"], compact=True)
             if self._compact:
-                self.add_row(title, f"{session['requests']:,}", pct_budget)
+                self.add_row(
+                    title, first, last, f"{session['requests']:,}", pct_budget,
+                )
             else:
                 self.add_row(
-                    project, title, f"{session['requests']:,}",
+                    project, title, first, last, f"{session['requests']:,}",
                     f"{session['input']:,}", f"{session['output']:,}",
                     f"{session['cache_read']:,}", f"{session['cache_write']:,}",
                     cred, pct_used, pct_budget,

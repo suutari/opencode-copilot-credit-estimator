@@ -516,8 +516,10 @@ async def test_model_table_switches_between_model_and_session_views():
         table.show_sessions([(
             "session-a",
             {
-                "project": "Project A",
+                "project": "Project name beyond old limit",
                 "title": "A session title that is longer than the model name limit and should use the available width",
+                "first_ts_ms": 0,
+                "last_ts_ms": 60_000,
                 "requests": 1,
                 "input": 10,
                 "output": 5,
@@ -528,7 +530,11 @@ async def test_model_table_switches_between_model_and_session_views():
             },
         )])
         assert tuple(str(column.label) for column in table.columns.values()) == ModelTable.SESSION_COLUMNS
+        assert table.columns["Project"].width == ModelTable.SESSION_PROJECT_WIDTH
+        assert table.get_cell_at((0, 0)) == "Project name beyond old limit"
         assert table.get_cell_at((0, 1)) == "A session title that is longer than the model name limit and should use the available width"
+        assert table.get_cell_at((0, 2)) == estimator.project_timestamp(0, compact=True)
+        assert table.get_cell_at((0, 3)) == estimator.project_timestamp(60_000, compact=True)
         await pilot.pause()
         for _ in range(3):
             assert table.columns["Session"].get_render_width(table) == table.content_region.width - sum(
@@ -543,6 +549,8 @@ async def test_model_table_switches_between_model_and_session_views():
                 {
                     "project": "Project A",
                     "title": "A session title that is longer than the model name limit and should use the available width",
+                    "first_ts_ms": 0,
+                    "last_ts_ms": 60_000,
                     "requests": 1,
                     "input": 10,
                     "output": 5,
@@ -553,6 +561,30 @@ async def test_model_table_switches_between_model_and_session_views():
                 },
             )])
             await pilot.pause()
+
+
+@pytest.mark.asyncio
+async def test_compact_session_table_shows_start_and_end_dates():
+    app = make_app()
+    async with app.run_test(size=(40, 45)):
+        table = app.query_one("#table", ModelTable)
+        table.show_sessions([("session-a", {
+            "project": "Project A",
+            "title": "A task",
+            "first_ts_ms": 0,
+            "last_ts_ms": 60_000,
+            "requests": 2,
+            "input": 0,
+            "output": 0,
+            "cache_read": 0,
+            "cache_write": 0,
+            "usd": 0.01,
+            "priced": True,
+        })])
+
+        assert tuple(str(column.label) for column in table.columns.values()) == ModelTable.SESSION_COMPACT_COLUMNS
+        assert table.get_cell_at((0, 1)) == estimator.project_timestamp(0, compact=True)
+        assert table.get_cell_at((0, 2)) == estimator.project_timestamp(60_000, compact=True)
 
 
 @pytest.mark.asyncio
@@ -597,6 +629,8 @@ async def test_session_and_prompt_tables_shorten_fallback_project_paths():
             "project": "/work/project-a",
             "project_is_path": True,
             "title": "A task",
+            "first_ts_ms": 0,
+            "last_ts_ms": 60_000,
             "requests": 1,
             "input": 0,
             "output": 0,
@@ -606,6 +640,8 @@ async def test_session_and_prompt_tables_shorten_fallback_project_paths():
             "priced": True,
         })])
         assert table.get_cell_at((0, 0)) == "work/project-a"
+        assert table.get_cell_at((0, 2)) == estimator.project_timestamp(0, compact=True)
+        assert table.get_cell_at((0, 3)) == estimator.project_timestamp(60_000, compact=True)
 
         table.show_prompts([{
             "ts_ms": 100,
@@ -708,7 +744,7 @@ async def test_table_renders_full_columns_immediately_after_range_switch(monkeyp
         await pilot.pause()
         for key, expected in (
             ("p", "A reasonably long prompt text"),
-            ("s", "A session title"),
+            ("s", "A sessio"),
             ("m", "a-model-name"),
         ):
             await pilot.press(key)
