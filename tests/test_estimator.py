@@ -460,6 +460,12 @@ def test_projects_help_binding_is_available():
     assert bindings["show_projects"].description == "Projects"
 
 
+def test_usage_sort_binding_is_available():
+    app = make_app()
+    bindings = {binding.action: binding for binding in app.BINDINGS}
+    assert bindings["toggle_sort"].key == "t"
+
+
 def test_summarize_by_project_groups_requests_and_sorts_by_credits(monkeypatch):
     monkeypatch.setattr(estimator, "PRICING", {
         "test-model": (1.0, 0.5, None, 2.0),
@@ -505,6 +511,65 @@ def test_summarize_by_project_groups_requests_and_sorts_by_credits(monkeypatch):
     assert projects[0][1]["priced"] is True
     assert projects[0][1]["first_ts_ms"] == 100
     assert projects[0][1]["last_ts_ms"] == 200
+
+
+def test_sort_usage_rows_supports_credit_end_and_start_order():
+    rows = [
+        ("high-credit-old", {"usd": 2.0, "first_ts_ms": 100, "last_ts_ms": 600}),
+        ("low-credit-new", {"usd": 1.0, "first_ts_ms": 300, "last_ts_ms": 500}),
+        ("middle", {"usd": 1.5, "first_ts_ms": 200, "last_ts_ms": 700}),
+    ]
+
+    assert [key for key, _ in estimator.sort_usage_rows(rows, "credits")] == [
+        "high-credit-old", "middle", "low-credit-new",
+    ]
+    assert [key for key, _ in estimator.sort_usage_rows(rows, "end")] == [
+        "middle", "high-credit-old", "low-credit-new",
+    ]
+    assert [key for key, _ in estimator.sort_usage_rows(rows, "start")] == [
+        "high-credit-old", "middle", "low-credit-new",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_usage_sort_toggle_updates_sessions_and_projects():
+    app = make_app()
+    sessions = [
+        ("old", {
+            "usd": 2.0, "first_ts_ms": 100, "last_ts_ms": 400,
+            "priced": True, "requests": 1, "project": "Old", "title": "Old",
+            "input": 0, "output": 0, "cache_read": 0, "cache_write": 0,
+        }),
+        ("new", {
+            "usd": 1.0, "first_ts_ms": 300, "last_ts_ms": 500,
+            "priced": True, "requests": 1, "project": "New", "title": "New",
+            "input": 0, "output": 0, "cache_read": 0, "cache_write": 0,
+        }),
+    ]
+    projects = [
+        ("old-project", {
+            "usd": 2.0, "first_ts_ms": 100, "last_ts_ms": 400,
+            "priced": True, "requests": 1,
+        }),
+        ("new-project", {
+            "usd": 1.0, "first_ts_ms": 300, "last_ts_ms": 500,
+            "priced": True, "requests": 1,
+        }),
+    ]
+    async with app.run_test(size=(160, 50)):
+        table = app.query_one("#table", ModelTable)
+        table.show_sessions(sessions)
+        table.toggle_usage_sort()
+        assert [key for key, _ in table._session_rows] == ["new", "old"]
+        table.toggle_usage_sort()
+        assert [key for key, _ in table._session_rows] == ["old", "new"]
+        table.show_projects(projects)
+        table.toggle_usage_sort()
+        assert [key for key, _ in table._project_rows] == ["old-project", "new-project"]
+        table.toggle_usage_sort()
+        assert [key for key, _ in table._project_rows] == ["new-project", "old-project"]
+        table.toggle_usage_sort()
+        assert [key for key, _ in table._project_rows] == ["old-project", "new-project"]
 
 
 @pytest.mark.asyncio

@@ -652,6 +652,15 @@ def summarize_by_project(rows: list[dict]) -> list[tuple[str, dict]]:
     return sorted(by_project.items(), key=lambda kv: -kv[1]["usd"])
 
 
+def sort_usage_rows(rows: list[tuple[str, dict]], sort_by: str) -> list[tuple[str, dict]]:
+    """Sort session or project rows by credit, end time, or start time."""
+    if sort_by == "end":
+        return sorted(rows, key=lambda kv: (-kv[1].get("last_ts_ms", 0), -kv[1]["usd"]))
+    if sort_by == "start":
+        return sorted(rows, key=lambda kv: (kv[1].get("first_ts_ms", 0), -kv[1]["usd"]))
+    return sorted(rows, key=lambda kv: -kv[1]["usd"])
+
+
 # ---------------------------------------------------------------------------
 # TUI
 # ---------------------------------------------------------------------------
@@ -777,6 +786,7 @@ class ModelTable(DataTable):
         self._total_credits: float = 0.0
         self._budget: float = DEFAULT_BUDGET
         self._view = "models"
+        self._usage_sort = "credits"
         self._session_rows: list[tuple[str, dict]] = []
         self._project_rows: list[tuple[str, dict]] = []
         self._prompt_rows: list[dict] = []
@@ -898,13 +908,13 @@ class ModelTable(DataTable):
 
     def show_sessions(self, session_rows: list[tuple[str, dict]]) -> None:
         self._view = "sessions"
-        self._session_rows = session_rows
+        self._session_rows = sort_usage_rows(session_rows, self._usage_sort)
         self._rebuild_columns()
         self._render_rows()
 
     def show_projects(self, project_rows: list[tuple[str, dict]]) -> None:
         self._view = "projects"
-        self._project_rows = project_rows
+        self._project_rows = sort_usage_rows(project_rows, self._usage_sort)
         self._rebuild_columns()
         self._render_rows()
 
@@ -913,6 +923,22 @@ class ModelTable(DataTable):
         self._prompt_rows = prompt_rows
         self._rebuild_columns()
         self._render_rows()
+
+    def toggle_usage_sort(self) -> None:
+        """Cycle session/project listings through their supported sort orders."""
+        if self._view not in ("sessions", "projects"):
+            return
+        self._usage_sort = {
+            "credits": "end",
+            "end": "start",
+            "start": "credits",
+        }[self._usage_sort]
+        if self._view == "sessions":
+            self._session_rows = sort_usage_rows(self._session_rows, self._usage_sort)
+            self._render_rows()
+        elif self._view == "projects":
+            self._project_rows = sort_usage_rows(self._project_rows, self._usage_sort)
+            self._render_rows()
 
     def update_data(
         self,
@@ -1102,6 +1128,7 @@ class CreditEstimatorApp(App):
         Binding("o", "show_projects", "Projects"),
         Binding("s", "show_sessions", "Sessions"),
         Binding("p", "show_prompts", "Prompts"),
+        Binding("t", "toggle_sort", "Sort order"),
         Binding("down,b", "previous_period", "Backward", key_display="↓/b"),
         Binding("up,f", "next_period", "Forward", key_display="↑/f"),
         Binding("r", "refresh", "Refresh now"),
@@ -1143,6 +1170,7 @@ class CreditEstimatorApp(App):
                 Binding("o", "show_projects", "Projects"),
                 Binding("s", "show_sessions", "Sessions"),
                 Binding("p", "show_prompts", "Prompts"),
+                Binding("t", "toggle_sort", "Sort order"),
                 Binding("down,b", "previous_period", "Backward", key_display="↓/b"),
                 Binding("up,f", "next_period", "Forward", key_display="↑/f"),
                 Binding("r", "refresh", "Refresh now"),
@@ -1253,6 +1281,9 @@ class CreditEstimatorApp(App):
     def action_show_projects(self) -> None:
         table = self.query_one("#table", ModelTable)
         table.show_projects(self._project_rows)
+
+    def action_toggle_sort(self) -> None:
+        self.query_one("#table", ModelTable).toggle_usage_sort()
 
     def _show_session_table(self) -> None:
         table = self.query_one("#table", ModelTable)

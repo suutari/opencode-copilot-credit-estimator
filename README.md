@@ -202,6 +202,7 @@ In regular mode, the full chart and complete nine-column model table (token coun
 | `1` / `2` / `3` / `4` | Switch tab |
 | `r` | Refresh now |
 | `s` / `m` / `p` / `o` | Show session / model / prompt / project breakdown |
+| `t` | In Sessions or Projects, cycle through credit descending, end-time descending, and start-time ascending sort orders |
 | `f` / `b` | Move forward / backward through periods |
 | `q` | Quit |
 
