@@ -753,22 +753,22 @@ class ModelTable(DataTable):
 
     FULL_COLUMNS = (
         "Model", "Reqs", "Input tok", "Output tok", "Cache R", "Cache W",
-        "Credits", "% of used credits", "% of budget",
+        "Credits", "% of used credits", "% of budget", "Usage",
     )
     COMPACT_COLUMNS = ("Model", "Reqs", "% budget")
     SESSION_COLUMNS = (
         "Project", "Session", "Start", "End", "Reqs", "Input tok", "Output tok", "Cache R", "Cache W",
-        "Credits", "% of used credits", "% of budget",
+        "Credits", "% of used credits", "% of budget", "Usage",
     )
     SESSION_COMPACT_COLUMNS = ("Session", "Start", "End", "Reqs", "% budget")
     PROJECT_COLUMNS = (
         "Project", "Start", "End", "Reqs", "Credits",
-        "% of used credits", "% of budget",
+        "% of used credits", "% of budget", "Usage",
     )
     PROJECT_COMPACT_COLUMNS = ("Project", "Start", "End", "Credits")
     PROMPT_COLUMNS = (
         "Timestamp", "Project", "Prompt", "Reqs", "Input tok", "Output tok", "Cache R", "Cache W",
-        "Credits",
+        "Credits", "Usage",
     )
     PROMPT_COMPACT_COLUMNS = ("Timestamp", "Project", "Prompt", "Reqs", "Credits")
     PROMPT_PROJECT_WIDTH = 18
@@ -776,6 +776,7 @@ class ModelTable(DataTable):
     PROJECT_NAME_WIDTH = 36
     PROJECT_COMPACT_NAME_WIDTH = 22
     COMPACT_COLUMN_WIDTHS = (15, 7, 8)
+    USAGE_BAR_WIDTH = 16
 
     MAX_MODEL_NAME_LEN = 24
 
@@ -787,6 +788,8 @@ class ModelTable(DataTable):
         self._budget: float = DEFAULT_BUDGET
         self._view = "models"
         self._usage_sort = "credits"
+        self._show_usage_bar = True
+        self._prompt_view_initialized = False
         self._session_rows: list[tuple[str, dict]] = []
         self._project_rows: list[tuple[str, dict]] = []
         self._prompt_rows: list[dict] = []
@@ -804,7 +807,7 @@ class ModelTable(DataTable):
 
     def _update_dimensions(self, new_rows):
         super()._update_dimensions(new_rows)
-        if self._view in ("prompts", "sessions"):
+        if self._view in ("models", "prompts", "sessions", "projects"):
             self._fit_flexible_column()
             self.virtual_size = Size(
                 sum(column.get_render_width(self) for column in self.columns.values()),
@@ -841,18 +844,19 @@ class ModelTable(DataTable):
         if self._view == "sessions":
             columns = self.SESSION_COMPACT_COLUMNS if self._compact else self.SESSION_COLUMNS
             widths = (
-                (15, 11, 11, 7, 8)
+                (1, 11, 11, 3, 5)
                 if self._compact
                 else (
-                    self.SESSION_PROJECT_WIDTH, 1, 11, 11, 5, 8, 8, 7, 7, 8, 8, 8
+                    None, 1, 11, 11, 5, 6, 6, 5, 5, 6, 7, 7,
+                    self.USAGE_BAR_WIDTH,
                 )
             )
         elif self._view == "projects":
             columns = self.PROJECT_COMPACT_COLUMNS if self._compact else self.PROJECT_COLUMNS
             widths = (
-                (self.PROJECT_COMPACT_NAME_WIDTH, 12, 12, 8)
+                (10, 7, 7, 6)
                 if self._compact
-                else (self.PROJECT_NAME_WIDTH, None, None, None, None, None, None)
+                else (None, 8, 8, 5, 6, 7, 7, self.USAGE_BAR_WIDTH)
             )
         elif self._view == "prompts":
             columns = self.PROMPT_COMPACT_COLUMNS if self._compact else self.PROMPT_COLUMNS
@@ -861,8 +865,10 @@ class ModelTable(DataTable):
             widths = (None,) * len(columns)
         else:
             columns = self.COMPACT_COLUMNS if self._compact else self.FULL_COLUMNS
-            widths = self.COMPACT_COLUMN_WIDTHS if self._compact else (None,) * len(columns)
+            widths = (13, 7, 8) if self._compact else (None,) * len(columns)
         for col, width in zip(columns, widths):
+            if col == "Usage" and not self._show_usage_bar:
+                continue
             if self._view == "prompts" and col == "Prompt":
                 width = 1
             elif self._view == "prompts" and col == "Project":
@@ -871,13 +877,20 @@ class ModelTable(DataTable):
                 width = self.SESSION_PROJECT_WIDTH
             elif self._view == "sessions" and col == "Session":
                 width = 1
+            elif col == "Usage":
+                width = 2 if self._compact else self.USAGE_BAR_WIDTH
             self.add_column(col, key=col, width=width)
 
     def _fit_prompt_column(self) -> None:
         self._fit_flexible_column()
 
     def _fit_flexible_column(self) -> None:
-        flexible_name = {"prompts": "Prompt", "sessions": "Session"}.get(self._view)
+        flexible_name = {
+            "models": "Model",
+            "prompts": "Prompt",
+            "sessions": "Session",
+            "projects": "Project",
+        }.get(self._view)
         if flexible_name is None or flexible_name not in self.columns:
             return
         self.columns[flexible_name].auto_width = False
@@ -921,6 +934,9 @@ class ModelTable(DataTable):
     def show_prompts(self, prompt_rows: list[dict]) -> None:
         self._view = "prompts"
         self._prompt_rows = prompt_rows
+        if not self._prompt_view_initialized:
+            self._show_usage_bar = False
+            self._prompt_view_initialized = True
         self._rebuild_columns()
         self._render_rows()
 
@@ -940,6 +956,19 @@ class ModelTable(DataTable):
             self._project_rows = sort_usage_rows(self._project_rows, self._usage_sort)
             self._render_rows()
 
+    def toggle_usage_bar(self) -> None:
+        """Show or hide the per-row credit usage histogram."""
+        self._show_usage_bar = not self._show_usage_bar
+        self._rebuild_columns()
+        self._render_rows()
+
+    def _usage_bar(self, value: float, maximum: float) -> str:
+        width = self.USAGE_BAR_WIDTH
+        if value <= 0 or maximum <= 0:
+            return " " * width
+        filled = min(width, max(1, round(value / maximum * width)))
+        return "█" * filled + " " * (width - filled)
+
     def update_data(
         self,
         model_rows: list[tuple[str, dict]],
@@ -958,6 +987,23 @@ class ModelTable(DataTable):
             return name
         return name[: max_len - 1] + "…"
 
+    def _add_view_row(self, cells: list[str]) -> None:
+        """Add cells in the active schema, omitting Usage when hidden."""
+        schema = {
+            ("models", False): self.FULL_COLUMNS,
+            ("models", True): self.COMPACT_COLUMNS,
+            ("sessions", False): self.SESSION_COLUMNS,
+            ("sessions", True): self.SESSION_COMPACT_COLUMNS,
+            ("projects", False): self.PROJECT_COLUMNS,
+            ("projects", True): self.PROJECT_COMPACT_COLUMNS,
+            ("prompts", False): self.PROMPT_COLUMNS,
+            ("prompts", True): self.PROMPT_COMPACT_COLUMNS,
+        }[(self._view, self._compact)]
+        if self._compact:
+            cells = cells[:-1]
+        row = dict(zip(schema, cells))
+        self.add_row(*(row[column] for column in self.columns))
+
     def _render_rows(self) -> None:
         self.clear()
         if self._view == "sessions":
@@ -967,9 +1013,14 @@ class ModelTable(DataTable):
         elif self._view == "prompts":
             self._render_prompt_rows()
         else:
+            max_credits = max(
+                (credits(m["usd"]) for _, m in self._model_rows if m["priced"]),
+                default=0.0,
+            )
             for model, m in self._model_rows:
                 cred_val = credits(m["usd"])
                 cred = f"{cred_val:,.1f}" if m["priced"] else "?"
+                usage_bar = self._usage_bar(cred_val, max_credits) if m["priced"] else self._usage_bar(0, 0)
                 pct_used = (
                     f"{cred_val / self._total_credits * 100:.1f}%"
                     if (m["priced"] and self._total_credits) else "?"
@@ -980,9 +1031,9 @@ class ModelTable(DataTable):
                 )
                 name = self._truncate(model)
                 if self._compact:
-                    self.add_row(name, f"{m['requests']:,}", pct_budget)
+                    self._add_view_row([name, f"{m['requests']:,}", pct_budget, usage_bar])
                 else:
-                    self.add_row(
+                    self._add_view_row([
                         name,
                         f"{m['requests']:,}",
                         f"{m['input']:,}",
@@ -992,16 +1043,22 @@ class ModelTable(DataTable):
                         cred,
                         pct_used,
                         pct_budget,
-                    )
+                        usage_bar,
+                    ])
         # Measure and size now so the first frame already has final widths.
         self._measure_now()
-        if self._view in ("sessions", "prompts"):
+        if self._view in ("models", "sessions", "projects", "prompts"):
             self.call_after_refresh(self._fit_flexible_column)
 
     def _render_session_rows(self) -> None:
+        max_credits = max(
+            (credits(session["usd"]) for _, session in self._session_rows if session["priced"]),
+            default=0.0,
+        )
         for session_id, session in self._session_rows:
             cred_val = credits(session["usd"])
             cred = f"{cred_val:,.1f}" if session["priced"] else "?"
+            usage_bar = self._usage_bar(cred_val, max_credits) if session["priced"] else self._usage_bar(0, 0)
             pct_used = (
                 f"{cred_val / self._total_credits * 100:.1f}%"
                 if (session["priced"] and self._total_credits) else "?"
@@ -1017,21 +1074,26 @@ class ModelTable(DataTable):
             first = project_timestamp(session["first_ts_ms"], compact=True)
             last = project_timestamp(session["last_ts_ms"], compact=True)
             if self._compact:
-                self.add_row(
-                    title, first, last, f"{session['requests']:,}", pct_budget,
-                )
+                self._add_view_row([
+                    title, first, last, f"{session['requests']:,}", pct_budget, usage_bar,
+                ])
             else:
-                self.add_row(
+                self._add_view_row([
                     project, title, first, last, f"{session['requests']:,}",
                     f"{session['input']:,}", f"{session['output']:,}",
                     f"{session['cache_read']:,}", f"{session['cache_write']:,}",
-                    cred, pct_used, pct_budget,
-                )
+                    cred, pct_used, pct_budget, usage_bar,
+                ])
 
     def _render_project_rows(self) -> None:
+        max_credits = max(
+            (credits(summary["usd"]) for _, summary in self._project_rows if summary["priced"]),
+            default=0.0,
+        )
         for project, summary in self._project_rows:
             cred_val = credits(summary["usd"])
             cred = f"{cred_val:,.1f}" if summary["priced"] else "?"
+            usage_bar = self._usage_bar(cred_val, max_credits) if summary["priced"] else self._usage_bar(0, 0)
             pct_used = (
                 f"{cred_val / self._total_credits * 100:.1f}%"
                 if (summary["priced"] and self._total_credits) else "?"
@@ -1047,14 +1109,15 @@ class ModelTable(DataTable):
             first = project_timestamp(summary["first_ts_ms"], compact=self._compact)
             last = project_timestamp(summary["last_ts_ms"], compact=self._compact)
             if self._compact:
-                self.add_row(name, first, last, cred)
+                self._add_view_row([name, first, last, cred, usage_bar])
             else:
-                self.add_row(
+                self._add_view_row([
                     name, first, last, f"{summary['requests']:,}",
-                    cred, pct_used, pct_budget,
-                )
+                    cred, pct_used, pct_budget, usage_bar,
+                ])
 
     def _render_prompt_rows(self) -> None:
+        max_credits = max((prompt["credits"] for prompt in self._prompt_rows), default=0.0)
         for prompt in reversed(self._prompt_rows):
             timestamp = prompt_timestamp(prompt)
             project = self._truncate(display_project_name(
@@ -1063,10 +1126,11 @@ class ModelTable(DataTable):
             text = " ".join(prompt.get("prompt", "").split())
             credits_value = prompt["credits"]
             credits_text = f"{credits_value:,.1f}"
+            usage_bar = self._usage_bar(credits_value, max_credits)
             if self._compact:
-                self.add_row(timestamp, project, text, f"{prompt['requests']:,}", credits_text)
+                self._add_view_row([timestamp, project, text, f"{prompt['requests']:,}", credits_text, usage_bar])
             else:
-                self.add_row(
+                self._add_view_row([
                     timestamp,
                     project,
                     text,
@@ -1076,7 +1140,8 @@ class ModelTable(DataTable):
                     f"{prompt['cache_read']:,}",
                     f"{prompt['cache_write']:,}",
                     credits_text,
-                )
+                    usage_bar,
+                ])
 
 
 class UsageSummary(Label):
@@ -1129,6 +1194,7 @@ class CreditEstimatorApp(App):
         Binding("o", "show_projects", "Projects"),
         Binding("s", "show_sessions", "Sessions"),
         Binding("p", "show_prompts", "Prompts"),
+        Binding("u", "toggle_usage_bar", "Usage bars"),
         Binding("t", "toggle_sort", "Sort order"),
         Binding("down,b", "previous_period", "Backward", key_display="↓/b"),
         Binding("up,f", "next_period", "Forward", key_display="↑/f"),
@@ -1171,6 +1237,7 @@ class CreditEstimatorApp(App):
                 Binding("o", "show_projects", "Projects"),
                 Binding("s", "show_sessions", "Sessions"),
                 Binding("p", "show_prompts", "Prompts"),
+                Binding("u", "toggle_usage_bar", "Usage bars"),
                 Binding("t", "toggle_sort", "Sort order"),
                 Binding("down,b", "previous_period", "Backward", key_display="↓/b"),
                 Binding("up,f", "next_period", "Forward", key_display="↑/f"),
@@ -1294,6 +1361,9 @@ class CreditEstimatorApp(App):
 
     def action_toggle_sort(self) -> None:
         self.query_one("#table", ModelTable).toggle_usage_sort()
+
+    def action_toggle_usage_bar(self) -> None:
+        self.query_one("#table", ModelTable).toggle_usage_bar()
 
     def _show_session_table(self) -> None:
         table = self.query_one("#table", ModelTable)

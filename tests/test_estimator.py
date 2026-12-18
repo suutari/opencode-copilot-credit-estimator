@@ -486,6 +486,12 @@ def test_usage_sort_binding_is_available():
     assert bindings["toggle_sort"].key == "t"
 
 
+def test_usage_bar_binding_is_available():
+    app = make_app()
+    bindings = {binding.action: binding for binding in app.BINDINGS}
+    assert bindings["toggle_usage_bar"].key == "u"
+
+
 def test_summarize_by_project_groups_requests_and_sorts_by_credits(monkeypatch):
     monkeypatch.setattr(estimator, "PRICING", {
         "test-model": (1.0, 0.5, None, 2.0),
@@ -658,7 +664,7 @@ async def test_compact_session_table_shows_start_and_end_dates():
             "project": "Project A",
             "title": "A task",
             "first_ts_ms": 0,
-            "last_ts_ms": 60_000,
+            "last_ts_ms": 5 * 60_000,
             "requests": 2,
             "input": 0,
             "output": 0,
@@ -670,7 +676,8 @@ async def test_compact_session_table_shows_start_and_end_dates():
 
         assert tuple(str(column.label) for column in table.columns.values()) == ModelTable.SESSION_COMPACT_COLUMNS
         assert table.get_cell_at((0, 1)) == estimator.project_timestamp(0, compact=True)
-        assert table.get_cell_at((0, 2)) == estimator.project_timestamp(60_000, compact=True)
+        assert table.get_cell_at((0, 2)) == estimator.project_timestamp(5 * 60_000, compact=True)
+        assert table.get_cell_at((0, 2)).endswith("02:05")
 
 
 @pytest.mark.asyncio
@@ -689,7 +696,7 @@ async def test_model_table_shows_project_credit_usage():
         })])
 
         assert tuple(str(column.label) for column in table.columns.values()) == ModelTable.PROJECT_COLUMNS
-        assert table.columns["Project"].width == ModelTable.PROJECT_NAME_WIDTH
+        assert table.columns["Project"].width > 36
         assert table.get_cell_at((0, 0)) == "work/a"
         assert table.get_cell_at((0, 1)) == estimator.project_timestamp(0)
         assert table.get_cell_at((0, 2)) == estimator.project_timestamp(60_000)
@@ -700,10 +707,54 @@ async def test_model_table_shows_project_credit_usage():
 
         table.set_compact(True)
         assert tuple(str(column.label) for column in table.columns.values()) == ModelTable.PROJECT_COMPACT_COLUMNS
-        assert table.columns["Project"].width == ModelTable.PROJECT_COMPACT_NAME_WIDTH
+        assert "Usage" not in table.columns
         assert table.get_cell_at((0, 1)) == estimator.project_timestamp(0, compact=True)
         assert table.get_cell_at((0, 2)) == estimator.project_timestamp(60_000, compact=True)
         assert table.get_cell_at((0, 3)) == "5.0"
+
+
+@pytest.mark.asyncio
+async def test_usage_histogram_is_rightmost_and_can_be_hidden():
+    app = make_app()
+    model_rows = [
+        ("high", {"usd": 1.0, "priced": True, "requests": 1, "input": 0,
+                   "output": 0, "cache_read": 0, "cache_write": 0}),
+        ("half", {"usd": 0.5, "priced": True, "requests": 1, "input": 0,
+                   "output": 0, "cache_read": 0, "cache_write": 0}),
+    ]
+    async with app.run_test(size=(160, 50)) as pilot:
+        table = app.query_one("#table", ModelTable)
+        table.update_data(model_rows, 150.0, 50_000)
+
+        assert str(table.columns[list(table.columns)[-1]].label) == "Usage"
+        assert table.get_cell_at((0, len(table.columns) - 1)) == "█" * 16
+        assert table.get_cell_at((1, len(table.columns) - 1)) == "█" * 8 + " " * 8
+
+        await pilot.press("u")
+        assert "Usage" not in table.columns
+        await pilot.press("u")
+        assert str(table.columns[list(table.columns)[-1]].label) == "Usage"
+
+        table.set_compact(True)
+        assert "Usage" not in table.columns
+
+        table.set_compact(False)
+        table.show_prompts([{
+            "ts_ms": 100, "project_name": "Project", "prompt": "Prompt",
+            "requests": 1, "input": 0, "output": 0,
+            "cache_read": 0, "cache_write": 0, "credits": 1.0,
+        }])
+        assert "Usage" not in table.columns
+        await pilot.press("u")
+        assert str(table.columns[list(table.columns)[-1]].label) == "Usage"
+
+        # A data refresh re-renders the prompt view; it must retain the user's choice.
+        table.show_prompts([{
+            "ts_ms": 200, "project_name": "Project", "prompt": "Updated prompt",
+            "requests": 1, "input": 0, "output": 0,
+            "cache_read": 0, "cache_write": 0, "credits": 1.0,
+        }])
+        assert str(table.columns[list(table.columns)[-1]].label) == "Usage"
 
 
 @pytest.mark.asyncio
@@ -770,7 +821,7 @@ async def test_model_table_shows_prompts_with_initial_content():
             "cache_write": 0,
             "credits": 2.5,
         }])
-        assert tuple(str(column.label) for column in table.columns.values()) == ModelTable.PROMPT_COLUMNS
+        assert tuple(str(column.label) for column in table.columns.values()) == ModelTable.PROMPT_COLUMNS[:-1]
         assert table.get_cell_at((0, 2)) == "Most recent prompt"
         assert table.get_cell_at((1, 2)) == "First line with more content in the flexible prompt column more detail"
         assert table.get_cell_at((0, 1)) == "A very long project name"
