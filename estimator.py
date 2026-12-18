@@ -856,7 +856,7 @@ class ModelTable(DataTable):
             widths = (
                 (10, 7, 7, 6)
                 if self._compact
-                else (None, 8, 8, 5, 6, 7, 7, self.USAGE_BAR_WIDTH)
+                else (None, 16, 16, 5, 6, 16, 16, self.USAGE_BAR_WIDTH)
             )
         elif self._view == "prompts":
             columns = self.PROMPT_COMPACT_COLUMNS if self._compact else self.PROMPT_COLUMNS

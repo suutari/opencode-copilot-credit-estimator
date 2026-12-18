@@ -697,6 +697,8 @@ async def test_model_table_shows_project_credit_usage():
 
         assert tuple(str(column.label) for column in table.columns.values()) == ModelTable.PROJECT_COLUMNS
         assert table.columns["Project"].width > 36
+        assert table.columns["% of used credits"].width == 16
+        assert table.columns["% of budget"].width == 16
         assert table.get_cell_at((0, 0)) == "work/a"
         assert table.get_cell_at((0, 1)) == estimator.project_timestamp(0)
         assert table.get_cell_at((0, 2)) == estimator.project_timestamp(60_000)
