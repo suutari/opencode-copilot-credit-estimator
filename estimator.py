@@ -661,6 +661,15 @@ def sort_usage_rows(rows: list[tuple[str, dict]], sort_by: str) -> list[tuple[st
     return sorted(rows, key=lambda kv: -kv[1]["usd"])
 
 
+def sort_prompt_rows(rows: list[dict], sort_by: str) -> list[dict]:
+    """Sort prompts by newest time, usage, or oldest time."""
+    if sort_by == "usage":
+        return sorted(rows, key=lambda row: (-row["credits"], -row["ts_ms"]))
+    if sort_by == "time_asc":
+        return sorted(rows, key=lambda row: (row["ts_ms"], -row["credits"]))
+    return sorted(rows, key=lambda row: (-row["ts_ms"], -row["credits"]))
+
+
 # ---------------------------------------------------------------------------
 # TUI
 # ---------------------------------------------------------------------------
@@ -788,6 +797,7 @@ class ModelTable(DataTable):
         self._budget: float = DEFAULT_BUDGET
         self._view = "models"
         self._usage_sort = "credits"
+        self._prompt_sort = "time_desc"
         self._show_usage_bar = True
         self._prompt_view_initialized = False
         self._session_rows: list[tuple[str, dict]] = []
@@ -933,7 +943,7 @@ class ModelTable(DataTable):
 
     def show_prompts(self, prompt_rows: list[dict]) -> None:
         self._view = "prompts"
-        self._prompt_rows = prompt_rows
+        self._prompt_rows = sort_prompt_rows(prompt_rows, self._prompt_sort)
         if not self._prompt_view_initialized:
             self._show_usage_bar = False
             self._prompt_view_initialized = True
@@ -941,7 +951,16 @@ class ModelTable(DataTable):
         self._render_rows()
 
     def toggle_usage_sort(self) -> None:
-        """Cycle session/project listings through their supported sort orders."""
+        """Cycle session, project, or prompt listings through their sort orders."""
+        if self._view == "prompts":
+            self._prompt_sort = {
+                "time_desc": "usage",
+                "usage": "time_asc",
+                "time_asc": "time_desc",
+            }[self._prompt_sort]
+            self._prompt_rows = sort_prompt_rows(self._prompt_rows, self._prompt_sort)
+            self._render_rows()
+            return
         if self._view not in ("sessions", "projects"):
             return
         self._usage_sort = {
@@ -1123,7 +1142,7 @@ class ModelTable(DataTable):
 
     def _render_prompt_rows(self) -> None:
         max_credits = max((prompt["credits"] for prompt in self._prompt_rows), default=0.0)
-        for prompt in reversed(self._prompt_rows):
+        for prompt in self._prompt_rows:
             timestamp = prompt_timestamp(prompt)
             project = self._truncate(display_project_name(
                 prompt.get("project_name"), prompt.get("project_is_path", False)

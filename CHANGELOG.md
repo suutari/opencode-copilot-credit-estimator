@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Added `S`/`M` TUI bindings to switch between session and model breakdowns.
 - Added the `P` TUI binding for a prompt breakdown with timestamps, projects, prompt content, and usage data.
 - Added the `O` TUI binding for a project breakdown with estimated credit usage per project.
-- Added the `T` TUI binding to cycle Sessions and Projects through credit-descending, end-time-descending, and start-time-ascending sorting.
+- Added the `T` TUI binding to cycle Sessions and Projects through credit-descending, end-time-descending, and start-time-ascending sorting; Prompts cycles through time-descending, usage-descending, and time-ascending sorting.
 - Added a right-aligned 16-character credit-usage histogram column, toggleable with `U` and hidden by default in Prompts.
 - Packaged the CLI modules and bundled pricing snapshot under `occe`, avoiding generic top-level imports while preserving offline fallback pricing.
 

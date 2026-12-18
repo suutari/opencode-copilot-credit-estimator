@@ -557,6 +557,24 @@ def test_sort_usage_rows_supports_credit_end_and_start_order():
     ]
 
 
+def test_sort_prompt_rows_supports_time_usage_and_oldest_order():
+    rows = [
+        {"ts_ms": 100, "credits": 9.0, "prompt": "old high usage"},
+        {"ts_ms": 200, "credits": 1.0, "prompt": "middle"},
+        {"ts_ms": 300, "credits": 5.0, "prompt": "new"},
+    ]
+
+    assert [row["prompt"] for row in estimator.sort_prompt_rows(rows, "time_desc")] == [
+        "new", "middle", "old high usage",
+    ]
+    assert [row["prompt"] for row in estimator.sort_prompt_rows(rows, "usage")] == [
+        "old high usage", "new", "middle",
+    ]
+    assert [row["prompt"] for row in estimator.sort_prompt_rows(rows, "time_asc")] == [
+        "old high usage", "middle", "new",
+    ]
+
+
 @pytest.mark.asyncio
 async def test_usage_sort_toggle_updates_sessions_and_projects():
     app = make_app()
@@ -596,6 +614,42 @@ async def test_usage_sort_toggle_updates_sessions_and_projects():
         assert [key for key, _ in table._project_rows] == ["new-project", "old-project"]
         table.toggle_usage_sort()
         assert [key for key, _ in table._project_rows] == ["old-project", "new-project"]
+
+
+@pytest.mark.asyncio
+async def test_usage_sort_toggle_cycles_prompt_order_and_persists_on_refresh():
+    app = make_app()
+    prompts = [
+        {"ts_ms": 100, "credits": 9.0, "prompt": "old high usage"},
+        {"ts_ms": 200, "credits": 1.0, "prompt": "middle"},
+        {"ts_ms": 300, "credits": 5.0, "prompt": "new"},
+    ]
+    for prompt in prompts:
+        prompt.update({
+            "project_name": "Project",
+            "requests": 1,
+            "input": 0,
+            "output": 0,
+            "cache_read": 0,
+            "cache_write": 0,
+        })
+
+    async with app.run_test(size=(160, 50)):
+        table = app.query_one("#table", ModelTable)
+        table.show_prompts(prompts)
+        assert [row["prompt"] for row in table._prompt_rows] == ["new", "middle", "old high usage"]
+
+        table.toggle_usage_sort()
+        assert [row["prompt"] for row in table._prompt_rows] == ["old high usage", "new", "middle"]
+
+        # A periodic refresh replaces prompt data but keeps the selected order.
+        table.show_prompts(prompts)
+        assert [row["prompt"] for row in table._prompt_rows] == ["old high usage", "new", "middle"]
+
+        table.toggle_usage_sort()
+        assert [row["prompt"] for row in table._prompt_rows] == ["old high usage", "middle", "new"]
+        table.toggle_usage_sort()
+        assert [row["prompt"] for row in table._prompt_rows] == ["new", "middle", "old high usage"]
 
 
 @pytest.mark.asyncio
