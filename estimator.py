@@ -618,6 +618,35 @@ def summarize_by_session(rows: list[dict]) -> list[tuple[str, dict]]:
     return sorted(by_session.items(), key=lambda kv: -kv[1]["usd"])
 
 
+def summarize_by_project(rows: list[dict]) -> list[tuple[str, dict]]:
+    """Aggregate rows by project, compute cost, and sort by cost."""
+    by_project: dict[str, dict] = {}
+    for r in rows:
+        project = r.get("project_name") or "Unknown project"
+        summary = by_project.setdefault(
+            project,
+            {
+                "requests": 0,
+                "usd": 0.0,
+                "priced": True,
+                "first_ts_ms": r["ts_ms"],
+                "last_ts_ms": r["ts_ms"],
+            },
+        )
+        summary["requests"] += 1
+        summary["first_ts_ms"] = min(summary["first_ts_ms"], r["ts_ms"])
+        summary["last_ts_ms"] = max(summary["last_ts_ms"], r["ts_ms"])
+        model = r["model"] or ""
+        summary["usd"] += cost_usd(
+            model, r["input"], r["output"], r["reasoning"],
+            r["cache_read"], r["cache_write"],
+        )
+        if model not in PRICING:
+            summary["priced"] = False
+
+    return sorted(by_project.items(), key=lambda kv: -kv[1]["usd"])
+
+
 # ---------------------------------------------------------------------------
 # TUI
 # ---------------------------------------------------------------------------
@@ -718,6 +747,11 @@ class ModelTable(DataTable):
         "Credits", "% of used credits", "% of budget",
     )
     SESSION_COMPACT_COLUMNS = ("Session", "Reqs", "% budget")
+    PROJECT_COLUMNS = (
+        "Project", "Start", "End", "Reqs", "Credits",
+        "% of used credits", "% of budget",
+    )
+    PROJECT_COMPACT_COLUMNS = ("Project", "Start", "End", "Credits")
     PROMPT_COLUMNS = (
         "Timestamp", "Project", "Prompt", "Reqs", "Input tok", "Output tok", "Cache R", "Cache W",
         "Credits",
@@ -725,6 +759,8 @@ class ModelTable(DataTable):
     PROMPT_COMPACT_COLUMNS = ("Timestamp", "Project", "Prompt", "Reqs", "Credits")
     PROMPT_PROJECT_WIDTH = 18
     SESSION_PROJECT_WIDTH = 18
+    PROJECT_NAME_WIDTH = 36
+    PROJECT_COMPACT_NAME_WIDTH = 22
     COMPACT_COLUMN_WIDTHS = (15, 7, 8)
 
     MAX_MODEL_NAME_LEN = 24
@@ -737,6 +773,7 @@ class ModelTable(DataTable):
         self._budget: float = DEFAULT_BUDGET
         self._view = "models"
         self._session_rows: list[tuple[str, dict]] = []
+        self._project_rows: list[tuple[str, dict]] = []
         self._prompt_rows: list[dict] = []
         self._width_signature: tuple[int, ...] = ()
 
@@ -789,6 +826,13 @@ class ModelTable(DataTable):
         if self._view == "sessions":
             columns = self.SESSION_COMPACT_COLUMNS if self._compact else self.SESSION_COLUMNS
             widths = self.COMPACT_COLUMN_WIDTHS if self._compact else (None,) * len(columns)
+        elif self._view == "projects":
+            columns = self.PROJECT_COMPACT_COLUMNS if self._compact else self.PROJECT_COLUMNS
+            widths = (
+                (self.PROJECT_COMPACT_NAME_WIDTH, 12, 12, 8)
+                if self._compact
+                else (self.PROJECT_NAME_WIDTH, None, None, None, None, None, None)
+            )
         elif self._view == "prompts":
             columns = self.PROMPT_COMPACT_COLUMNS if self._compact else self.PROMPT_COLUMNS
             # The prompt is the only unbounded field. DataTable gives the other
@@ -847,6 +891,12 @@ class ModelTable(DataTable):
         self._rebuild_columns()
         self._render_rows()
 
+    def show_projects(self, project_rows: list[tuple[str, dict]]) -> None:
+        self._view = "projects"
+        self._project_rows = project_rows
+        self._rebuild_columns()
+        self._render_rows()
+
     def show_prompts(self, prompt_rows: list[dict]) -> None:
         self._view = "prompts"
         self._prompt_rows = prompt_rows
@@ -865,15 +915,18 @@ class ModelTable(DataTable):
         self._render_rows()
 
     @classmethod
-    def _truncate(cls, name: str) -> str:
-        if len(name) <= cls.MAX_MODEL_NAME_LEN:
+    def _truncate(cls, name: str, max_len: int | None = None) -> str:
+        max_len = max_len or cls.MAX_MODEL_NAME_LEN
+        if len(name) <= max_len:
             return name
-        return name[: cls.MAX_MODEL_NAME_LEN - 1] + "…"
+        return name[: max_len - 1] + "…"
 
     def _render_rows(self) -> None:
         self.clear()
         if self._view == "sessions":
             self._render_session_rows()
+        elif self._view == "projects":
+            self._render_project_rows()
         elif self._view == "prompts":
             self._render_prompt_rows()
         else:
@@ -929,6 +982,32 @@ class ModelTable(DataTable):
                     project, title, f"{session['requests']:,}",
                     f"{session['input']:,}", f"{session['output']:,}",
                     f"{session['cache_read']:,}", f"{session['cache_write']:,}",
+                    cred, pct_used, pct_budget,
+                )
+
+    def _render_project_rows(self) -> None:
+        for project, summary in self._project_rows:
+            cred_val = credits(summary["usd"])
+            cred = f"{cred_val:,.1f}" if summary["priced"] else "?"
+            pct_used = (
+                f"{cred_val / self._total_credits * 100:.1f}%"
+                if (summary["priced"] and self._total_credits) else "?"
+            )
+            pct_budget = (
+                f"{cred_val / self._budget * 100:.2f}%"
+                if (summary["priced"] and self._budget) else "?"
+            )
+            name = self._truncate(
+                project,
+                self.PROJECT_COMPACT_NAME_WIDTH if self._compact else self.PROJECT_NAME_WIDTH,
+            )
+            first = project_timestamp(summary["first_ts_ms"], compact=self._compact)
+            last = project_timestamp(summary["last_ts_ms"], compact=self._compact)
+            if self._compact:
+                self.add_row(name, first, last, cred)
+            else:
+                self.add_row(
+                    name, first, last, f"{summary['requests']:,}",
                     cred, pct_used, pct_budget,
                 )
 
@@ -1004,6 +1083,7 @@ class CreditEstimatorApp(App):
         Binding("s", "show_sessions", "Sessions"),
         Binding("m", "show_models", "Models"),
         Binding("p", "show_prompts", "Prompts"),
+        Binding("o", "show_projects", "Projects"),
         Binding("up,f", "next_period", "Forward", key_display="↑/f"),
         Binding("down,b", "previous_period", "Backward", key_display="↓/b"),
         Binding("1", "switch_tab('hour')", "Hour"),
@@ -1035,6 +1115,7 @@ class CreditEstimatorApp(App):
         self.initial_tab = initial_tab
         self.session_id = session_id
         self._session_rows: list[tuple[str, dict]] = []
+        self._project_rows: list[tuple[str, dict]] = []
         if self.selected_ranges:
             self.BINDINGS = [
                 Binding("q", "quit", "Quit"),
@@ -1043,6 +1124,7 @@ class CreditEstimatorApp(App):
                 Binding("s", "show_sessions", "Sessions"),
                 Binding("m", "show_models", "Models"),
                 Binding("p", "show_prompts", "Prompts"),
+                Binding("o", "show_projects", "Projects"),
                 Binding("up,f", "next_period", "Forward", key_display="↑/f"),
                 Binding("down,b", "previous_period", "Backward", key_display="↓/b"),
                 Binding("1", "switch_tab('hour')", "Hour"),
@@ -1149,6 +1231,10 @@ class CreditEstimatorApp(App):
     def action_show_prompts(self) -> None:
         self._show_prompt_table()
 
+    def action_show_projects(self) -> None:
+        table = self.query_one("#table", ModelTable)
+        table.show_projects(self._project_rows)
+
     def _show_session_table(self) -> None:
         table = self.query_one("#table", ModelTable)
         table.show_sessions(self._session_rows)
@@ -1221,6 +1307,7 @@ class CreditEstimatorApp(App):
         labels, cumulative = build_series(rows, range_key, self.month, time_range)
         model_rows = summarize_by_model(rows)
         self._session_rows = summarize_by_session(rows)
+        self._project_rows = summarize_by_project(rows)
         self._prompt_rows = attach_prompt_usage(
             fetch_prompts(self.db, self.session_id, time_range), rows
         )
@@ -1235,6 +1322,8 @@ class CreditEstimatorApp(App):
             table.show_sessions(self._session_rows)
         elif table._view == "prompts":
             table.show_prompts(self._prompt_rows)
+        elif table._view == "projects":
+            table.show_projects(self._project_rows)
 
         summary = self.query_one("#summary", UsageSummary)
         summary.update_summary(total, self.budget, self.month)
@@ -1456,6 +1545,12 @@ def prompt_timestamp(prompt: dict) -> str:
     return datetime.fromtimestamp(prompt["ts_ms"] / 1000).astimezone().strftime(
         "%Y-%m-%dT%H:%M"
     )
+
+
+def project_timestamp(ts_ms: int, compact: bool = False) -> str:
+    """Format a project usage boundary in local time at minute precision."""
+    timestamp_format = "%m-%d %H:%M" if compact else "%Y-%m-%d %H:%M"
+    return datetime.fromtimestamp(ts_ms / 1000).astimezone().strftime(timestamp_format)
 
 
 def output_prompts_table(prompts: list[dict], mode: str) -> None:

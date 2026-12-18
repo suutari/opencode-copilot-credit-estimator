@@ -176,6 +176,7 @@ Each tab shows:
 - A **usage summary** — credits used, total budget, and percentage used — docked below the tabs. This is the highest-priority metric and stays visible at every terminal size.
 - A **cumulative line chart** of AI credits consumed over time. The Y axis scales automatically as usage grows.
 - A **per-model breakdown table** with requests, token counts (input, output, cache read/write), estimated credits, percentage of credits used, and percentage of monthly budget consumed.
+- A **Projects** breakdown (`o`) listing each project's first and last message times, requests, and estimated credits for the selected time range.
 - A **status bar** showing last-updated time, refresh interval, and quit hint.
 
 ### Compact mode
@@ -199,7 +200,7 @@ In regular mode, the full chart and complete nine-column model table (token coun
 |---|---|
 | `1` / `2` / `3` / `4` | Switch tab |
 | `r` | Refresh now |
-| `s` / `m` / `p` | Show session / model / prompt breakdown |
+| `s` / `m` / `p` / `o` | Show session / model / prompt / project breakdown |
 | `f` / `b` | Move forward / backward through periods |
 | `q` | Quit |
 

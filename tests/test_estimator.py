@@ -453,6 +453,60 @@ def test_prompts_help_binding_is_available():
     assert bindings["show_prompts"].description == "Prompts"
 
 
+def test_projects_help_binding_is_available():
+    app = make_app()
+    bindings = {binding.action: binding for binding in app.BINDINGS}
+    assert bindings["show_projects"].key == "o"
+    assert bindings["show_projects"].description == "Projects"
+
+
+def test_summarize_by_project_groups_requests_and_sorts_by_credits(monkeypatch):
+    monkeypatch.setattr(estimator, "PRICING", {
+        "test-model": (1.0, 0.5, None, 2.0),
+    })
+    rows = [
+        {
+            "ts_ms": 200,
+            "project_name": "Project A",
+            "model": "test-model",
+            "input": 1_000_000,
+            "output": 100_000,
+            "reasoning": 0,
+            "cache_read": 0,
+            "cache_write": 0,
+        },
+        {
+            "ts_ms": 100,
+            "project_name": "Project A",
+            "model": "test-model",
+            "input": 500_000,
+            "output": 0,
+            "reasoning": 100_000,
+            "cache_read": 0,
+            "cache_write": 0,
+        },
+        {
+            "ts_ms": 300,
+            "project_name": "Project B",
+            "model": "test-model",
+            "input": 1_000_000,
+            "output": 0,
+            "reasoning": 0,
+            "cache_read": 0,
+            "cache_write": 0,
+        },
+    ]
+
+    projects = estimator.summarize_by_project(rows)
+
+    assert [name for name, _ in projects] == ["Project A", "Project B"]
+    assert projects[0][1]["requests"] == 2
+    assert projects[0][1]["usd"] == pytest.approx(1.9)
+    assert projects[0][1]["priced"] is True
+    assert projects[0][1]["first_ts_ms"] == 100
+    assert projects[0][1]["last_ts_ms"] == 200
+
+
 @pytest.mark.asyncio
 async def test_model_table_switches_between_model_and_session_views():
     app = make_app()
@@ -499,6 +553,38 @@ async def test_model_table_switches_between_model_and_session_views():
                 },
             )])
             await pilot.pause()
+
+
+@pytest.mark.asyncio
+async def test_model_table_shows_project_credit_usage():
+    app = make_app()
+    async with app.run_test(size=(160, 50)):
+        table = app.query_one("#table", ModelTable)
+        table.update_data([], 10.0, 50_000)
+        table.show_projects([("/work/a", {
+            "requests": 3,
+            "usd": 0.05,
+            "priced": True,
+            "first_ts_ms": 0,
+            "last_ts_ms": 60_000,
+        })])
+
+        assert tuple(str(column.label) for column in table.columns.values()) == ModelTable.PROJECT_COLUMNS
+        assert table.columns["Project"].width == ModelTable.PROJECT_NAME_WIDTH
+        assert table.get_cell_at((0, 0)) == "/work/a"
+        assert table.get_cell_at((0, 1)) == estimator.project_timestamp(0)
+        assert table.get_cell_at((0, 2)) == estimator.project_timestamp(60_000)
+        assert table.get_cell_at((0, 3)) == "3"
+        assert table.get_cell_at((0, 4)) == "5.0"
+        assert table.get_cell_at((0, 5)) == "50.0%"
+        assert table.get_cell_at((0, 6)) == "0.01%"
+
+        table.set_compact(True)
+        assert tuple(str(column.label) for column in table.columns.values()) == ModelTable.PROJECT_COMPACT_COLUMNS
+        assert table.columns["Project"].width == ModelTable.PROJECT_COMPACT_NAME_WIDTH
+        assert table.get_cell_at((0, 1)) == estimator.project_timestamp(0, compact=True)
+        assert table.get_cell_at((0, 2)) == estimator.project_timestamp(60_000, compact=True)
+        assert table.get_cell_at((0, 3)) == "5.0"
 
 
 @pytest.mark.asyncio
