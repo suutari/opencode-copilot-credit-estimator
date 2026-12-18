@@ -565,13 +565,14 @@ async def test_model_table_shows_project_credit_usage():
             "requests": 3,
             "usd": 0.05,
             "priced": True,
+            "project_is_path": True,
             "first_ts_ms": 0,
             "last_ts_ms": 60_000,
         })])
 
         assert tuple(str(column.label) for column in table.columns.values()) == ModelTable.PROJECT_COLUMNS
         assert table.columns["Project"].width == ModelTable.PROJECT_NAME_WIDTH
-        assert table.get_cell_at((0, 0)) == "/work/a"
+        assert table.get_cell_at((0, 0)) == "work/a"
         assert table.get_cell_at((0, 1)) == estimator.project_timestamp(0)
         assert table.get_cell_at((0, 2)) == estimator.project_timestamp(60_000)
         assert table.get_cell_at((0, 3)) == "3"
@@ -585,6 +586,40 @@ async def test_model_table_shows_project_credit_usage():
         assert table.get_cell_at((0, 1)) == estimator.project_timestamp(0, compact=True)
         assert table.get_cell_at((0, 2)) == estimator.project_timestamp(60_000, compact=True)
         assert table.get_cell_at((0, 3)) == "5.0"
+
+
+@pytest.mark.asyncio
+async def test_session_and_prompt_tables_shorten_fallback_project_paths():
+    app = make_app()
+    async with app.run_test(size=(160, 50)):
+        table = app.query_one("#table", ModelTable)
+        table.show_sessions([("session-a", {
+            "project": "/work/project-a",
+            "project_is_path": True,
+            "title": "A task",
+            "requests": 1,
+            "input": 0,
+            "output": 0,
+            "cache_read": 0,
+            "cache_write": 0,
+            "usd": 0.01,
+            "priced": True,
+        })])
+        assert table.get_cell_at((0, 0)) == "work/project-a"
+
+        table.show_prompts([{
+            "ts_ms": 100,
+            "project_name": "/work/project-a",
+            "project_is_path": True,
+            "prompt": "Do the thing",
+            "requests": 1,
+            "input": 0,
+            "output": 0,
+            "cache_read": 0,
+            "cache_write": 0,
+            "credits": 1.0,
+        }])
+        assert table.get_cell_at((0, 1)) == "work/project-a"
 
 
 @pytest.mark.asyncio
@@ -829,6 +864,7 @@ def test_fetch_rows_reads_v2_and_legacy_without_duplicates(tmp_path):
     assert [r["project_name"] for r in rows] == [
         "Project One", "/work/two", "/work/two"
     ]
+    assert [r["project_is_path"] for r in rows] == [0, 1, 1]
 
 
 def test_summarize_by_session_groups_requests(monkeypatch):
@@ -841,6 +877,7 @@ def test_summarize_by_session_groups_requests(monkeypatch):
             "session_id": "session-a",
             "session_title": "First task",
             "project_name": "Project A",
+            "project_is_path": True,
             "model": "test-model",
             "input": 1_000_000,
             "output": 100_000,
@@ -853,6 +890,7 @@ def test_summarize_by_session_groups_requests(monkeypatch):
             "session_id": "session-a",
             "session_title": "First task",
             "project_name": "Project A",
+            "project_is_path": True,
             "model": "test-model",
             "input": 500_000,
             "output": 0,
@@ -880,12 +918,21 @@ def test_summarize_by_session_groups_requests(monkeypatch):
     session = sessions[0][1]
     assert session["title"] == "First task"
     assert session["project"] == "Project A"
+    assert session["project_is_path"] is True
     assert session["requests"] == 2
     assert session["input"] == 1_500_000
     assert session["output"] == 200_000
     assert session["first_ts_ms"] == 100
     assert session["last_ts_ms"] == 200
     assert session["usd"] == pytest.approx(1.9)
+
+
+def test_display_project_name_shortens_only_path_fallbacks():
+    assert estimator.display_project_name("/work/repo", is_path=True) == "work/repo"
+    assert estimator.display_project_name(r"C:\work\repo", is_path=True) == "work/repo"
+    assert estimator.display_project_name("repo", is_path=True) == "repo"
+    assert estimator.display_project_name("Named Project", is_path=False) == "Named Project"
+    assert estimator.display_project_name(None) == "Unknown project"
 
 
 def test_output_sessions_shows_session_breakdown(monkeypatch, capsys):
@@ -895,7 +942,8 @@ def test_output_sessions_shows_session_breakdown(monkeypatch, capsys):
             "session-a",
             {
                 "title": "A task",
-                "project": "Project A",
+                "project": "/work/project-a",
+                "project_is_path": True,
                 "requests": 2,
                 "input": 1_000,
                 "output": 500,
@@ -914,7 +962,8 @@ def test_output_sessions_shows_session_breakdown(monkeypatch, capsys):
 
     assert "estimate by session" in out
     assert "A task" in out
-    assert "Project A" in out
+    assert "work/project-a" in out
+    assert "/work/project-a" not in out
     assert "session-a" in out
     assert "125.0" in out
 
@@ -928,7 +977,8 @@ def test_output_sessions_json_includes_sessions(monkeypatch, capsys):
             "session-a",
             {
                 "title": "A task",
-                "project": "Project A",
+                "project": "/work/project-a",
+                "project_is_path": True,
                 "requests": 1,
                 "input": 10,
                 "output": 5,
@@ -947,7 +997,7 @@ def test_output_sessions_json_includes_sessions(monkeypatch, capsys):
 
     assert data["sessions"][0]["session_id"] == "session-a"
     assert data["sessions"][0]["title"] == "A task"
-    assert data["sessions"][0]["project"] == "Project A"
+    assert data["sessions"][0]["project"] == "work/project-a"
     assert data["sessions"][0]["credits"] == 1.0
 
 
@@ -1030,6 +1080,22 @@ def test_output_prompts_short_has_header_and_inline_data(capsys):
     assert estimator.prompt_timestamp(prompt) in out
     assert "Do the thing" in out
     assert "        1.0" in out
+
+
+def test_output_prompts_shows_shortened_path_project_name(capsys):
+    prompt = {
+        "session_id": "session-a", "session_title": "Full session name",
+        "project_name": "/work/project-a", "project_is_path": True,
+        "prompt": "Do the thing", "ts_ms": 100, "requests": 1,
+        "input": 10, "output": 5, "cache_read": 0, "cache_write": 0,
+        "credits": 1.0,
+    }
+
+    estimator.output_prompts_table([prompt], "short")
+    out = capsys.readouterr().out
+
+    assert "Project: work/project-a" in out
+    assert "/work/project-a" not in out
 
 
 def test_output_prompts_full_puts_data_on_next_line(capsys):

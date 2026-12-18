@@ -290,7 +290,8 @@ def fetch_rows(db_path: str, time_range: TimeRange) -> list[dict]:
                 sm.time_created AS ts_ms,
                 sm.session_id AS session_id,
                 COALESCE(s.title, '') AS session_title,
-                COALESCE(p.name, p.worktree, '') AS project_name,
+                COALESCE(NULLIF(p.name, ''), p.worktree, '') AS project_name,
+                CASE WHEN NULLIF(p.name, '') IS NULL THEN 1 ELSE 0 END AS project_is_path,
                 json_extract(sm.data, '$.model.id')            AS model,
                 COALESCE(json_extract(sm.data, '$.tokens.input'),       0) AS input,
                 COALESCE(json_extract(sm.data, '$.tokens.output'),      0) AS output,
@@ -317,7 +318,8 @@ def fetch_rows(db_path: str, time_range: TimeRange) -> list[dict]:
                 m.time_created AS ts_ms,
                 m.session_id AS session_id,
                 COALESCE(s.title, '') AS session_title,
-                COALESCE(p.name, p.worktree, '') AS project_name,
+                COALESCE(NULLIF(p.name, ''), p.worktree, '') AS project_name,
+                CASE WHEN NULLIF(p.name, '') IS NULL THEN 1 ELSE 0 END AS project_is_path,
                 json_extract(m.data, '$.modelID')            AS model,
                 COALESCE(json_extract(m.data, '$.tokens.input'),       0) AS input,
                 COALESCE(json_extract(m.data, '$.tokens.output'),      0) AS output,
@@ -366,7 +368,8 @@ def fetch_prompts(db_path: str, session_id: str | None, time_range: TimeRange) -
             m.time_created AS ts_ms,
             m.session_id AS session_id,
             COALESCE(s.title, '') AS session_title,
-            COALESCE(p.name, p.worktree, '') AS project_name,
+            COALESCE(NULLIF(p.name, ''), p.worktree, '') AS project_name,
+            CASE WHEN NULLIF(p.name, '') IS NULL THEN 1 ELSE 0 END AS project_is_path,
             COALESCE(
                 NULLIF(GROUP_CONCAT(json_extract(pt.data, '$.text'), char(10)), ''),
                 json_extract(m.data, '$.content'),
@@ -586,6 +589,7 @@ def summarize_by_session(rows: list[dict]) -> list[tuple[str, dict]]:
             {
                 "title": r.get("session_title") or "Untitled session",
                 "project": r.get("project_name") or "Unknown project",
+                "project_is_path": bool(r.get("project_is_path", False)),
                 "requests": 0,
                 "input": 0,
                 "output": 0,
@@ -629,6 +633,7 @@ def summarize_by_project(rows: list[dict]) -> list[tuple[str, dict]]:
                 "requests": 0,
                 "usd": 0.0,
                 "priced": True,
+                "project_is_path": bool(r.get("project_is_path", False)),
                 "first_ts_ms": r["ts_ms"],
                 "last_ts_ms": r["ts_ms"],
             },
@@ -973,7 +978,9 @@ class ModelTable(DataTable):
                 f"{cred_val / self._budget * 100:.2f}%"
                 if (session["priced"] and self._budget) else "?"
             )
-            project = self._truncate(session.get("project") or "Unknown project")
+            project = self._truncate(display_project_name(
+                session.get("project"), session.get("project_is_path", False)
+            ))
             title = session.get("title") or session_id
             if self._compact:
                 self.add_row(title, f"{session['requests']:,}", pct_budget)
@@ -998,7 +1005,7 @@ class ModelTable(DataTable):
                 if (summary["priced"] and self._budget) else "?"
             )
             name = self._truncate(
-                project,
+                display_project_name(project, summary.get("project_is_path", False)),
                 self.PROJECT_COMPACT_NAME_WIDTH if self._compact else self.PROJECT_NAME_WIDTH,
             )
             first = project_timestamp(summary["first_ts_ms"], compact=self._compact)
@@ -1014,7 +1021,9 @@ class ModelTable(DataTable):
     def _render_prompt_rows(self) -> None:
         for prompt in reversed(self._prompt_rows):
             timestamp = prompt_timestamp(prompt)
-            project = self._truncate(prompt.get("project_name") or "Unknown project")
+            project = self._truncate(display_project_name(
+                prompt.get("project_name"), prompt.get("project_is_path", False)
+            ))
             text = " ".join(prompt.get("prompt", "").split())
             credits_value = prompt["credits"]
             credits_text = f"{credits_value:,.1f}"
@@ -1353,7 +1362,9 @@ def session_output_rows(
         cred_val = credits(session["usd"])
         rows.append({
             "session_id": session_id,
-            "project": session["project"],
+            "project": display_project_name(
+                session["project"], session.get("project_is_path", False)
+            ),
             "title": session["title"],
             "requests": session["requests"],
             "input_tokens": session["input"],
@@ -1471,7 +1482,9 @@ def output_sessions_table(
             f"{cred_val / budget * 100:.2f}%"
             if (session["priced"] and budget) else "?"
         )
-        project = session.get("project") or "Unknown project"
+        project = display_project_name(
+            session.get("project"), session.get("project_is_path", False)
+        )
         if len(project) > 34:
             project = project[:33] + "..."
         label = session["title"] or "Untitled session"
@@ -1547,6 +1560,16 @@ def prompt_timestamp(prompt: dict) -> str:
     )
 
 
+def display_project_name(name: str | None, is_path: bool = False) -> str:
+    """Use the final two path components when no project name exists."""
+    if not name:
+        return "Unknown project"
+    if is_path:
+        components = name.rstrip("/\\").replace("\\", "/").split("/")
+        return "/".join(components[-2:]) or name
+    return name
+
+
 def project_timestamp(ts_ms: int, compact: bool = False) -> str:
     """Format a project usage boundary in local time at minute precision."""
     timestamp_format = "%m-%d %H:%M" if compact else "%Y-%m-%d %H:%M"
@@ -1561,7 +1584,7 @@ def output_prompts_table(prompts: list[dict], mode: str) -> None:
     first = prompts[0]
     print(f"Session: {first['session_id']}")
     print(f"Name: {first['session_title'] or 'Untitled session'}")
-    print(f"Project: {first['project_name'] or 'Unknown project'}")
+    print(f"Project: {display_project_name(first.get('project_name'), first.get('project_is_path', False))}")
     print()
     if mode == "short":
         print(
@@ -1597,7 +1620,9 @@ def output_prompts_json(prompts: list[dict], mode: str, month: date | None,
         "period": time_range.label if time_range else month_label(month),
         "session_id": prompts[0]["session_id"] if prompts else None,
         "session_title": prompts[0]["session_title"] if prompts else None,
-        "project": prompts[0]["project_name"] if prompts else None,
+        "project": display_project_name(
+            prompts[0].get("project_name"), prompts[0].get("project_is_path", False)
+        ) if prompts else None,
         "prompt_mode": mode,
         "prompts": [
             {
