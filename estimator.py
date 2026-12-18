@@ -1005,6 +1005,7 @@ class ModelTable(DataTable):
         self.add_row(*(row[column] for column in self.columns))
 
     def _render_rows(self) -> None:
+        scroll_y = self.scroll_y
         self.clear()
         if self._view == "sessions":
             self._render_session_rows()
@@ -1049,6 +1050,10 @@ class ModelTable(DataTable):
         self._measure_now()
         if self._view in ("models", "sessions", "projects", "prompts"):
             self.call_after_refresh(self._fit_flexible_column)
+        self.call_after_refresh(self._restore_scroll_position, scroll_y)
+
+    def _restore_scroll_position(self, scroll_y: float) -> None:
+        self.scroll_to(y=scroll_y, animate=False, immediate=True)
 
     def _render_session_rows(self) -> None:
         max_credits = max(
@@ -1266,7 +1271,7 @@ class CreditEstimatorApp(App):
         self._update_compact(self.size.width, self.size.height)
         # Let the composed screen finish mounting before querying child widgets.
         self.call_after_refresh(self.refresh_data)
-        self.set_interval(self.interval, self.refresh_data)
+        self.set_interval(self.interval, self._refresh_if_live)
         if not self.offline:
             self.run_worker(self._refresh_pricing, thread=True, exclusive=True)
 
@@ -1334,6 +1339,18 @@ class CreditEstimatorApp(App):
         self.month = None
         if self._screen_stack:
             self._update_tab_labels(self.compact)
+            self.refresh_data()
+
+    def _is_live_mode(self) -> bool:
+        """Whether the app is following current time rather than a fixed period."""
+        return (
+            self.month is None
+            and self.selected_range is None
+            and not self.selected_ranges
+        )
+
+    def _refresh_if_live(self) -> None:
+        if self._is_live_mode():
             self.refresh_data()
 
     def action_show_sessions(self) -> None:

@@ -837,6 +837,59 @@ async def test_model_table_shows_prompts_with_initial_content():
 
 
 @pytest.mark.asyncio
+async def test_table_refresh_preserves_vertical_scroll_position():
+    app = make_app()
+    models = [
+        (f"model-{index}", {
+            "usd": float(100 - index), "priced": True, "requests": 1,
+            "input": 0, "output": 0, "cache_read": 0, "cache_write": 0,
+        })
+        for index in range(50)
+    ]
+    async with app.run_test(size=(160, 50)) as pilot:
+        table = app.query_one("#table", ModelTable)
+        await pilot.pause()
+        table.update_data(models, 5050.0, 50_000)
+        await pilot.pause()
+        assert table.max_scroll_y > 10
+        table.scroll_to(y=10, animate=False, immediate=True)
+        await pilot.pause()
+        assert table.scroll_y == 10
+
+        table.update_data(models, 5050.0, 50_000)
+        await pilot.pause()
+        assert table.scroll_y == 10
+
+
+def test_auto_refresh_runs_only_in_live_mode(monkeypatch):
+    app = make_app()
+    refreshes = []
+    monkeypatch.setattr(app, "refresh_data", lambda: refreshes.append(True))
+
+    app.month = date(2024, 2, 1)
+    app._refresh_if_live()
+    app.month = None
+    app.selected_range = estimator.TimeRange(
+        datetime(2024, 2, 15, tzinfo=timezone.utc),
+        datetime(2024, 2, 16, tzinfo=timezone.utc),
+        "2024-02-15",
+    )
+    app._refresh_if_live()
+    app.selected_range = None
+    app.selected_ranges = {"today": estimator.TimeRange(
+        datetime(2024, 2, 15, tzinfo=timezone.utc),
+        datetime(2024, 2, 16, tzinfo=timezone.utc),
+        "2024-02-15",
+    )}
+    app._refresh_if_live()
+    assert refreshes == []
+
+    app.selected_ranges = {}
+    app._refresh_if_live()
+    assert refreshes == [True]
+
+
+@pytest.mark.asyncio
 async def test_table_renders_full_columns_immediately_after_range_switch(monkeypatch):
     """The first frame after a tab switch must not use stale narrow columns.
 

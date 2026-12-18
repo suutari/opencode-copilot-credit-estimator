@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Fixed table refreshes resetting the vertical scroll position; periodic refreshes now pause while viewing a selected historical period.
 - Fixed the Prompts view resetting the usage histogram to hidden after refresh.
 - Fixed the Today chart timeline to start at local midnight and use local-time labels.
 - Fixed the week chart to label every weekday in local time.
